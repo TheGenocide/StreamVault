@@ -77,7 +77,9 @@ function volume() {
   $("hint").textContent =
     v === "off"
       ? "คงระดับเสียงเดิมของทุกเพลงที่เลือก"
-      : "วัดแยกทุกเพลงที่เลือก จำกัดเกนตามพีค −1 dBTP จึงอาจเบากว่าเป้าหมาย";
+      : v === "headroom"
+        ? "ลดเสียงทั้งเพลงเฉพาะเมื่อพีคเกิน −1 dBTP ก่อนเข้ารหัส"
+        : "วัดแยกทุกเพลงที่เลือก จำกัดเกนตามพีค −1 dBTP จึงอาจเบากว่าเป้าหมาย";
 }
 $("slider").oninput = $("level").onchange = volume;
 $("format").onchange = () => {
@@ -211,7 +213,9 @@ async function batch(items, action, options) {
           status(
             t,
             "สำเร็จ" +
-              (data.target ? " · " + data.gain.toFixed(1) + " dB" : "") +
+              (data.target || options.level === "headroom"
+                ? " · " + data.gain.toFixed(1) + " dB"
+                : "") +
               (data.warning ? " · " + data.warning : ""),
           );
           if (data.warning) notify(data.warning);

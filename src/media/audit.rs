@@ -33,24 +33,35 @@ fn stats(path: &Path) -> (f64, f64, f64) {
     (metric("I:"), metric("Peak:"), metric("LRA:"))
 }
 
-fn pcm(path: &Path) -> Vec<f32> {
-    let bytes = program("ffmpeg")
-        .args(["-v", "error", "-i"])
-        .arg(path)
-        .args(["-map", "0:a:0", "-t", "15", "-f", "f32le", "-"])
-        .output()
-        .unwrap();
-    assert!(bytes.status.success());
-    bytes
-        .stdout
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .copied()
-        .map(f32::from_le_bytes)
-        .collect()
+// Compare decoded channels over the entire track against a gain-matched reference.
+fn worst_channel_sdr(source: &Path, output: &Path, gain: f64) -> f64 {
+    let graph = format!("[0:a:0]volume={gain:.5}dB:precision=double[ref];[ref][1:a:0]asdr");
+    let log = run(
+        program("ffmpeg")
+            .args(["-hide_banner", "-nostats", "-xerror", "-i"])
+            .arg(source)
+            .arg("-i")
+            .arg(output)
+            .args(["-filter_complex", &graph, "-vn", "-f", "null", "-"]),
+        None,
+    )
+    .unwrap();
+    log.lines()
+        .filter_map(|line| line.split_once("SDR ch"))
+        .map(|(_, metric)| {
+            metric
+                .split_once(": ")
+                .unwrap()
+                .1
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .parse::<f64>()
+                .unwrap()
+        })
+        .reduce(f64::min)
+        .expect("FFmpeg asdr returned no channel metrics")
 }
-
 fn probe(path: &Path) -> Value {
     let s = run(
         program("ffprobe")
@@ -77,12 +88,12 @@ fn audit(path: PathBuf, format: &str) {
     let mut report = fs::File::create(path.with_extension(format!("{format}.csv"))).unwrap();
     writeln!(
         report,
-        "preset,gain_db,lufs,peak_dbtp,lra_lu,snr_15s_db,duration_s,sample_rate,channels,codec"
+        "preset,gain_db,lufs,peak_dbtp,lra_lu,min_channel_sdr_db,duration_s,sample_rate,channels,codec,sample_overflow_warning"
     )
     .unwrap();
     let (i, tp) = measure(&path).unwrap();
     let (original, peak, lra) = stats(&path);
-    let reference = pcm(&path);
+
     let input = probe(&path);
     let duration = |v: &Value| {
         v["format"]["duration"]
@@ -94,7 +105,7 @@ fn audit(path: PathBuf, format: &str) {
     let stream = &input["streams"][0];
     writeln!(
         report,
-        "Input,0,{original},{peak},{lra},,{},{},{},{}",
+        "Input,0,{original},{peak},{lra},,{},{},{},{},",
         duration(&input),
         stream["sample_rate"],
         stream["channels"],
@@ -103,6 +114,7 @@ fn audit(path: PathBuf, format: &str) {
     .unwrap();
     for level in [
         Level::Off,
+        Level::Headroom,
         Level::Youtube,
         Level::YoutubeBoost,
         Level::Apple,
@@ -120,23 +132,14 @@ fn audit(path: PathBuf, format: &str) {
             tags: false,
             jpg: false,
         };
-        encode(&path, &out, &o, gain, &Value::Null, None).unwrap();
+        let warning = encode(&path, &out, &o, gain, &Value::Null, None).unwrap();
         let (after, p, l) = stats(&out);
         let output = probe(&out);
         let audio = &output["streams"][0];
-        let actual = pcm(&out);
-        assert_eq!(actual.len(), reference.len());
-        let scale = 10f64.powf(gain / 20.);
-        let (mut signal, mut error) = (0., 0.);
-        for (&a, b) in reference.iter().zip(actual) {
-            let x = a as f64 * scale;
-            signal += x * x;
-            error += (x - b as f64).powi(2);
-        }
-        let snr = 10. * (signal / error).log10();
+        let sdr = worst_channel_sdr(&path, &out, gain);
         writeln!(
             report,
-            "{:?},{gain:.2},{after},{p},{l},{snr:.1},{},{},{},{}",
+            "{:?},{gain:.2},{after},{p},{l},{sdr:.1},{},{},{},{},{warning}",
             o.level,
             duration(&output),
             audio["sample_rate"],
@@ -147,7 +150,16 @@ fn audit(path: PathBuf, format: &str) {
         assert_eq!(stream["channels"], audio["channels"]);
         assert_eq!(stream["sample_rate"], audio["sample_rate"]);
         assert!((duration(&input) - duration(&output)).abs() < 0.1);
-        assert!((after - original - gain).abs() < 0.5 && p < 0.);
+        assert!((after - original - gain).abs() < 0.5);
+        if gain == 0. && peak >= 0. {
+            eprintln!(
+                "Source already at or over full scale: {peak} -> {p} dBTP, {:?}",
+                o.level
+            );
+            assert!(p <= peak + 0.3);
+        } else {
+            assert!(p < 0., "New overload: {p} dBTP, {:?}", o.level);
+        }
     }
 }
 
@@ -162,10 +174,13 @@ fn preset_matrix() {
         .filter(|p| p.extension().is_some_and(|x| x == "webm"))
         .collect();
     assert!(!files.is_empty());
+    let format = std::env::var("STREAMVAULT_FORMAT").unwrap_or_else(|_| "mp3".into());
+    assert!(matches!(format.as_str(), "mp3" | "flac"));
+    let format = format.as_str();
     for batch in files.chunks(3) {
         thread::scope(|s| {
             for path in batch {
-                s.spawn(move || audit(path.clone(), "mp3"));
+                s.spawn(move || audit(path.clone(), format));
             }
         });
     }

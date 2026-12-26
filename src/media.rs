@@ -175,6 +175,7 @@ pub fn preview(id: &str, path: &Path) -> Result<()> {
 #[serde(rename_all = "lowercase")]
 pub enum Level {
     Off,
+    Headroom,
     Youtube,
     YoutubeBoost,
     Apple,
@@ -187,7 +188,7 @@ pub enum Level {
 impl Level {
     fn target(&self) -> Result<Option<i32>> {
         Ok(match self {
-            Self::Off => None,
+            Self::Off | Self::Headroom => None,
             Self::Youtube | Self::YoutubeBoost | Self::Normal => Some(-14),
             Self::Apple => Some(-16),
             Self::Quiet => Some(-19),
@@ -198,6 +199,13 @@ impl Level {
         })
     }
     fn gain(&self, i: f64, tp: f64) -> Result<f64> {
+        if matches!(self, Self::Headroom) {
+            return if tp.is_finite() {
+                Ok((-1. - tp).min(0.))
+            } else {
+                Err("วัดพีคไม่ได้".into())
+            };
+        }
         let Some(target) = self.target()? else {
             return Ok(0.);
         };
@@ -279,9 +287,19 @@ fn encode(
     gain: f64,
     meta: &Value,
     cover: Option<&Path>,
-) -> Result<()> {
+) -> Result<bool> {
     let mut c = program("ffmpeg");
-    c.args(["-v", "error", "-y", "-i"]).arg(source);
+    // Check decoded sample peaks before integer conversion, without applying gain.
+    let inspect = gain == 0. && o.format != "mp4";
+    c.args([
+        "-hide_banner",
+        "-nostats",
+        "-v",
+        if inspect { "info" } else { "error" },
+        "-y",
+        "-i",
+    ])
+    .arg(source);
     let embed = o.tags && o.format == "mp3";
     if let Some(pic) = cover.filter(|_| embed) {
         c.arg("-i").arg(pic);
@@ -299,6 +317,11 @@ fn encode(
     c.args(["-map", "0:a:0"]);
     if gain != 0. {
         c.args(["-af", &format!("volume={gain:.5}dB:precision=double")]);
+    } else if inspect {
+        c.args([
+            "-af",
+            "astats=measure_perchannel=none:measure_overall=Peak_level",
+        ]);
     }
     match o.format.as_str() {
         "mp4" => {
@@ -354,8 +377,12 @@ fn encode(
         }
         _ => return Err("ชนิดไฟล์ไม่ถูกต้อง".into()),
     }
-    run(c.arg(dest), None)?;
-    Ok(())
+    let log = run(c.arg(dest), None)?;
+    Ok(inspect
+        && log
+            .lines()
+            .filter_map(|s| s.split_once("Peak level dB: "))
+            .any(|(_, value)| value.trim().parse::<f64>().is_ok_and(|peak| peak > 0.)))
 }
 
 fn base(folder: &Path, title: &str) -> PathBuf {
@@ -464,14 +491,14 @@ fn collect(
         }
     }
     let mut gain = 0.;
-    if let Some(goal) = target {
+    if !matches!(o.level, Level::Off) {
         if let Some(a) = app {
             let _ = a.emit("progress", "วัดความดัง");
         }
         let (i, tp) = measure(&source)?;
-        if i.is_finite() && tp.is_finite() {
+        if (i.is_finite() || matches!(o.level, Level::Headroom)) && tp.is_finite() {
             gain = o.level.gain(i, tp)?;
-            if i + gain < goal as f64 - 0.1 {
+            if target.is_some_and(|goal| i + gain < goal as f64 - 0.1) {
                 warnings.push(if matches!(o.level, Level::Youtube) && gain == 0. {
                     "เสียงเดิมเบากว่าเป้าหมาย"
                 } else {
@@ -487,19 +514,17 @@ fn collect(
     }
     if o.format == "mp4" && gain == 0. && source.extension() == file.extension() {
         fs::rename(&source, &file).map_err(|e| e.to_string())?;
-    } else if let Err(err) = encode(
-        &source,
-        &file,
-        o,
-        gain,
-        &meta,
-        pic.exists().then_some(pic.as_path()),
-    ) {
-        if o.tags && o.format == "mp3" && pic.exists() {
-            warnings.push("ฝังภาพไม่ได้");
-            encode(&source, &file, o, gain, &meta, None)?;
-        } else {
-            return Err(err);
+    } else {
+        let cover = pic.exists().then_some(pic.as_path());
+        let over = match encode(&source, &file, o, gain, &meta, cover) {
+            Err(_) if o.tags && o.format == "mp3" && cover.is_some() => {
+                warnings.push("ฝังภาพไม่ได้");
+                encode(&source, &file, o, gain, &meta, None)?
+            }
+            result => result?,
+        };
+        if over {
+            warnings.push("พีคต้นฉบับเกิน 0 dBFS เสี่ยงเสียงแตก แนะนำโหมดเผื่อพีค");
         }
     }
     check()?;
@@ -524,8 +549,47 @@ fn collect(
 mod tests {
     use super::*;
     #[test]
+    fn detect_overflow_and_apply_headroom() {
+        let tmp = tempfile::tempdir().unwrap();
+        let input = tmp.path().join("float.wav");
+        let output = tmp.path().join("test.flac");
+        run(
+            program("ffmpeg")
+                .args([
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=1000:duration=2:sample_rate=48000",
+                    "-af",
+                    "volume=9",
+                    "-c:a",
+                    "pcm_f32le",
+                ])
+                .arg(&input),
+            None,
+        )
+        .unwrap();
+        let o = Options {
+            format: "flac".into(),
+            quality: 0,
+            level: Level::Off,
+            tags: false,
+            jpg: false,
+        };
+        assert!(encode(&input, &output, &o, 0., &Value::Null, None).unwrap());
+        let (i, tp) = measure(&input).unwrap();
+        assert!(tp > 0.);
+        let gain = Level::Headroom.gain(i, tp).unwrap();
+        assert!(!encode(&input, &output, &o, gain, &Value::Null, None).unwrap());
+        assert!((measure(&output).unwrap().1 + 1.).abs() < 0.05);
+    }
+    #[test]
     fn levels() {
         assert_eq!(Level::Off.gain(-24., -9.).unwrap(), 0.);
+        assert_eq!(Level::Headroom.gain(-10., 0.75).unwrap(), -1.75);
+        assert_eq!(Level::Headroom.gain(-20., -2.).unwrap(), 0.);
         assert_eq!(Level::Youtube.gain(-20., -10.).unwrap(), 0.);
         assert_eq!(Level::Youtube.gain(-20., -0.2).unwrap(), 0.);
         assert_eq!(Level::Youtube.gain(-14., -0.2).unwrap(), 0.);
