@@ -25,7 +25,7 @@ pub fn tool(name: &str) -> PathBuf {
     if root.join(&file).exists() {
         return root.join(file);
     }
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, test))]
     {
         let local = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tools")
@@ -204,9 +204,13 @@ impl Level {
         if !i.is_finite() || !tp.is_finite() {
             return Err("วัดความดังไม่ได้".into());
         }
+        // A quiet track may still have a transient above the headroom threshold.
+        // The down-only preset must leave such tracks untouched.
+        if matches!(self, Self::Youtube) && i <= target as f64 {
+            return Ok(0.);
+        }
         let gain = (target as f64 - i).min(-1. - tp);
         Ok(match self {
-            Self::Youtube => gain.min(0.),
             Self::YoutubeBoost => gain.max(0.),
             _ => gain,
         })
@@ -523,6 +527,8 @@ mod tests {
     fn levels() {
         assert_eq!(Level::Off.gain(-24., -9.).unwrap(), 0.);
         assert_eq!(Level::Youtube.gain(-20., -10.).unwrap(), 0.);
+        assert_eq!(Level::Youtube.gain(-20., -0.2).unwrap(), 0.);
+        assert_eq!(Level::Youtube.gain(-14., -0.2).unwrap(), 0.);
         assert_eq!(Level::Youtube.gain(-10., -1.).unwrap(), -4.);
         assert_eq!(Level::YoutubeBoost.gain(-20., -10.).unwrap(), 6.);
         assert_eq!(Level::YoutubeBoost.gain(-10., -1.).unwrap(), 0.);
@@ -660,3 +666,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod audit;

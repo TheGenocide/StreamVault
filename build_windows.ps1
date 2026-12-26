@@ -23,7 +23,7 @@ if (-not ((Test-Path tools\ffmpeg.exe) -and (Test-Path tools\ffprobe.exe))) {
     DownloadArchive 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' $archive
     $extract = '.build_downloads\ffmpeg_extract'
     Expand-Archive -Path $archive -DestinationPath $extract -Force
-    foreach ($exe in @('ffmpeg.exe', 'ffprobe.exe', 'ffplay.exe')) {
+    foreach ($exe in @('ffmpeg.exe', 'ffprobe.exe')) {
         $found = Get-ChildItem $extract -Recurse -File -Filter $exe | Select-Object -First 1
         if ($found) { Copy-Item $found.FullName "tools\$exe" -Force }
     }
