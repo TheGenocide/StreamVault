@@ -1,0 +1,45 @@
+{
+  "productName": "StreamVault",
+  "version": "2.0.0",
+  "identifier": "com.streamvault.desktop",
+  "build": {
+    "frontendDist": "ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "StreamVault",
+        "width": 1160,
+        "height": 810,
+        "minWidth": 860,
+        "minHeight": 670,
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "capabilities": [
+        {
+          "identifier": "main",
+          "windows": [
+            "main"
+          ],
+          "permissions": [
+            "core:default"
+          ]
+        }
+      ],
+      "assetProtocol": {
+        "enable": true,
+        "scope": []
+      },
+      "csp": "default-src 'self'; img-src 'self' https://i.ytimg.com https://i9.ytimg.com data:; media-src asset: http://asset.localhost https://asset.localhost; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "icon": [
+      "assets/streamvault.ico",
+      "assets/streamvault.png"
+    ]
+  }
+}

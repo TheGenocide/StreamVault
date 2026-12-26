@@ -1,5 +1,3 @@
-# StreamVault Windows EXE builder. Run via build_windows.bat.
-param([switch]$Onedir)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
@@ -7,32 +5,7 @@ function Fail($Message) {
     Write-Host "ERROR: $Message" -ForegroundColor Red
     exit 1
 }
-
-Write-Host "========================================" -ForegroundColor Cyan
-Write-Host " StreamVault 1.3.0 - Build Windows EXE " -ForegroundColor Cyan
-Write-Host "========================================" -ForegroundColor Cyan
-
-$pythonCmd = $null
-foreach ($cmd in @('py', 'python')) {
-    if (Get-Command $cmd -ErrorAction SilentlyContinue) {
-        $pythonCmd = $cmd
-        break
-    }
-}
-if (-not $pythonCmd) { Fail 'Python not found. Install Python 3.12 or 3.13 (64-bit) from python.org.' }
-
-if (-not (Test-Path '.venv\Scripts\python.exe')) {
-    Write-Host '[1/5] Creating virtual environment...'
-    if ($pythonCmd -eq 'py') { & py -3 -m venv .venv }
-    else { & python -m venv .venv }
-    if ($LASTEXITCODE -ne 0) { Fail 'Unable to create Python virtual environment.' }
-}
-$python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
-Write-Host '[2/5] Installing dependencies (requires Internet)...'
-& $python -m pip install --disable-pip-version-check --upgrade pip
-if ($LASTEXITCODE -ne 0) { Fail 'pip upgrade failed.' }
-& $python -m pip install --disable-pip-version-check -r requirements.txt
-if ($LASTEXITCODE -ne 0) { Fail 'Python dependency installation failed.' }
+if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { Fail 'Install Rust stable MSVC first.' }
 
 New-Item -Path tools -ItemType Directory -Force | Out-Null
 New-Item -Path '.build_downloads' -ItemType Directory -Force | Out-Null
@@ -45,7 +18,7 @@ function DownloadArchive($url, $file) {
 }
 
 if (-not ((Test-Path tools\ffmpeg.exe) -and (Test-Path tools\ffprobe.exe))) {
-    Write-Host '[3/5] Downloading FFmpeg Essentials from gyan.dev...'
+    Write-Host 'Downloading FFmpeg Essentials from gyan.dev...'
     $archive = '.build_downloads\ffmpeg-release-essentials.zip'
     DownloadArchive 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' $archive
     $extract = '.build_downloads\ffmpeg_extract'
@@ -57,10 +30,10 @@ if (-not ((Test-Path tools\ffmpeg.exe) -and (Test-Path tools\ffprobe.exe))) {
     if (-not ((Test-Path tools\ffmpeg.exe) -and (Test-Path tools\ffprobe.exe))) {
         Fail 'FFmpeg executables missing after extraction.'
     }
-} else { Write-Host '[3/5] FFmpeg found.' }
+} else { Write-Host 'FFmpeg found.' }
 
 if (-not (Test-Path tools\deno.exe)) {
-    Write-Host '[4/5] Downloading Deno (YouTube JavaScript challenges)...'
+    Write-Host 'Downloading Deno (YouTube JavaScript challenges)...'
     $archive = '.build_downloads\deno-windows.zip'
     DownloadArchive 'https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip' $archive
     $extract = '.build_downloads\deno_extract'
@@ -68,18 +41,21 @@ if (-not (Test-Path tools\deno.exe)) {
     $found = Get-ChildItem $extract -Recurse -File -Filter 'deno.exe' | Select-Object -First 1
     if (-not $found) { Fail 'Deno executable missing after extraction.' }
     Copy-Item $found.FullName 'tools\deno.exe' -Force
-} else { Write-Host '[4/5] Deno found.' }
-
-Write-Host '[5/5] Building with PyInstaller...'
-$pyiArgs = @('--noconfirm', '--clean', 'StreamVault.spec')
-if ($Onedir) { $pyiArgs += @('--', '--onedir') }
-& $python -m PyInstaller @pyiArgs
-if ($LASTEXITCODE -ne 0) { Fail 'PyInstaller build failed. See output for details.' }
-
-Write-Host "" 
-if ($Onedir) {
-    Write-Host "SUCCESS: dist\StreamVault\StreamVault.exe" -ForegroundColor Green
-} else {
-    Write-Host "SUCCESS: dist\StreamVault.exe" -ForegroundColor Green
 }
-Write-Host 'Copy the EXE to a Windows 10/11 computer and run it.'
+if (-not (Test-Path tools\yt-dlp.exe)) {
+    $base = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download'
+    Invoke-WebRequest "$base/SHA2-256SUMS" -OutFile .build_downloads\sums.txt
+    Invoke-WebRequest "$base/yt-dlp.exe" -OutFile .build_downloads\yt-dlp.exe
+    $hash = (Get-FileHash .build_downloads\yt-dlp.exe -Algorithm SHA256).Hash
+    if (-not ((Get-Content .build_downloads\sums.txt) -match "^$hash\s+yt-dlp.exe$")) { Fail 'yt-dlp checksum failed' }
+    Copy-Item .build_downloads\yt-dlp.exe tools\yt-dlp.exe
+}
+cargo build --release --locked
+if ($LASTEXITCODE -ne 0) { Fail 'Rust build failed' }
+$out = 'dist\StreamVault-2'
+New-Item -ItemType Directory -Force "$out\tools" | Out-Null
+Copy-Item target\release\streamvault.exe "$out\StreamVault.exe" -Force
+foreach ($exe in 'yt-dlp','ffmpeg','ffprobe','deno') {
+    Copy-Item "tools\$exe.exe" "$out\tools" -Force
+}
+Write-Host "Ready: $out\StreamVault.exe"

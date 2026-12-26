@@ -10,3 +10,6 @@ tools/
 *.lock
 .env
 .env.*
+/target/
+/gen/
+!Cargo.lock

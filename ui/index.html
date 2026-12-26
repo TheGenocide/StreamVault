@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="th">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>StreamVault</title>
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <header class="row">
+      <svg class="logo" width="36" height="36" viewBox="0 0 36 36">
+        <rect width="36" height="36" rx="10" fill="#58e2c0" />
+        <path
+          d="M8 16v5m5-10v14m5-18v22m5-16v10m5-8v5"
+          stroke="#102325"
+          stroke-width="3"
+          stroke-linecap="round"
+        />
+      </svg>
+      <h1>StreamVault</h1>
+      <small>v2.0</small><span class="grow"></span>
+      <button id="history" data-icon="clock">ประวัติ</button
+      ><button id="open" data-icon="folder">เปิดโฟลเดอร์</button>
+    </header>
+    <main>
+      <section>
+        <div class="card entry">
+          <h2>เพิ่มลิงก์ YouTube</h2>
+          <div class="row">
+            <textarea
+              id="links"
+              rows="2"
+              placeholder="วางลิงก์ที่นี่ หนึ่งลิงก์ต่อบรรทัด"
+              aria-label="ลิงก์ YouTube"
+            ></textarea>
+            <button id="add" class="primary lock" data-icon="plus">
+              เพิ่มเข้าคิว
+            </button>
+          </div>
+        </div>
+        <div class="card queue">
+          <div class="row">
+            <h2>คิวดาวน์โหลด</h2>
+            <b id="count">0</b>
+            <div class="grow"></div>
+            <button id="remove" data-icon="trash" class="plain lock">
+              ลบที่เลือก
+            </button>
+          </div>
+          <div class="row headings">
+            <label class="grow"
+              ><input id="all" type="checkbox" />เลือกทั้งหมด</label
+            ><span>สถานะ</span>
+          </div>
+          <div id="list"></div>
+          <div id="empty">
+            <svg
+              viewBox="0 0 160 80"
+              width="160"
+              stroke="currentColor"
+              stroke-width="4"
+              stroke-linecap="round"
+              fill="none"
+            >
+              <path
+                opacity=".38"
+                d="M6 39v2m8-8v14m8-22v30m8-36v42m8-31v20m84-20v20m8-31v42m8-36v30m8-22v14m8-8v2"
+              />
+              <circle cx="80" cy="40" r="32" stroke-width="2" opacity=".4" />
+              <path d="M80 23v25m-10-9 10 10 10-10M68 57h24" />
+            </svg>
+            <h3>ยังไม่มีรายการในคิว</h3>
+            เพิ่มลิงก์ด้านบนเพื่อเลือกเพลงที่จะดาวน์โหลด
+          </div>
+        </div>
+        <div id="compact" class="row" hidden>
+          <span class="grow truncate" id="summary"></span>
+        </div>
+      </section>
+      <button id="expand" data-icon="settings" aria-controls="settings" title="แสดงตั้งค่าดาวน์โหลด" hidden>ตั้งค่า</button>
+      <aside class="card" id="settings">
+        <div class="row">
+          <h2 class="row grow" data-icon="settings">ตั้งค่าดาวน์โหลด</h2>
+          <button id="collapse" class="plain" aria-controls="settings" title="ซ่อนแผงตั้งค่า">ซ่อน ❯</button>
+        </div>
+        <div class="row fields">
+          <label
+            >รูปแบบ<select id="format" class="lock">
+              <option>MP3</option>
+              <option>MP4</option>
+              <option>FLAC</option>
+              <option>WAV</option>
+            </select></label
+          >
+          <label>คุณภาพ<select id="quality" class="lock"></select></label>
+        </div>
+        <label>บันทึกที่</label>
+        <button id="folder" class="lock" data-icon="folder">
+          <span class="grow truncate" id="path"></span>•••
+        </button>
+        <hr />
+        <label for="level">ปรับความดัง <small>Adjust volume</small></label>
+        <select id="level" class="lock">
+          <option value="off">ไม่ปรับเสียง (ค่าเริ่มต้น)</option>
+          <option value="youtube">YouTube · −14 LUFS (ลดเท่านั้น)</option>
+          <option value="youtubeboost">YouTube · −14 LUFS (เพิ่มเท่านั้น)</option>
+          <option value="apple">Apple Music · −16 LUFS</option>
+          <option value="normal">Spotify Normal · −14 LUFS</option>
+          <option value="quiet">Spotify Quiet · −19 LUFS</option>
+          <option value="loud">Spotify Loud · −11 LUFS</option>
+          <option value="broadcast">EBU R128 · −23 LUFS</option>
+          <option value="custom">กำหนดเอง</option>
+        </select>
+        <div id="custom" hidden>
+          <div class="row">
+            <input
+              type="range"
+              id="slider"
+              class="grow lock"
+              min="-30"
+              max="-8"
+              value="-14"
+              aria-label="เป้าหมาย LUFS"
+            /><output id="value"></output>
+          </div>
+        </div>
+        <small id="hint"></small>
+        <hr />
+        <label
+          ><input
+            class="lock"
+            type="checkbox"
+            id="tags"
+            checked
+          />ฝังปกและข้อมูลเพลงใน MP3</label
+        >
+        <label
+          ><input
+            class="lock"
+            type="checkbox"
+            id="jpg"
+            checked
+          />บันทึกหน้าปกเป็น JPG</label
+        >
+        <div class="grow"></div>
+        <div id="actions">
+          <button id="download" class="primary" data-icon="download">ดาวน์โหลด</button>
+          <button id="cancel" hidden>หยุดการทำงาน</button>
+        </div>
+      </aside>
+    </main>
+    <footer class="row">
+      <div class="cover" data-icon="note"></div>
+      <div class="grow truncate">
+        <strong id="playing">เครื่องเล่นเสียง</strong
+        ><small id="subtitle">เลือกเพลงในคิวเพื่อฟังตัวอย่าง</small>
+      </div>
+      <button id="preview" class="lock" data-icon="play">ตัวอย่าง 30 วิ</button>
+      <button id="play" class="lock">เล่นไฟล์</button>
+      <audio id="audio" controls></audio>
+    </footer>
+    <dialog id="log">
+      <div class="row">
+        <h2 class="grow">ประวัติดาวน์โหลด</h2>
+        <button id="close">ปิด</button>
+      </div>
+      <small id="logpath"></small>
+      <div id="records"></div>
+      <div class="row">
+        <button class="lock" id="move">เปลี่ยนที่เก็บประวัติ</button
+        ><button class="lock" id="clear">ล้างประวัติ</button>
+      </div>
+    </dialog>
+    <dialog id="question">
+      <form method="dialog">
+        <p id="message"></p>
+        <div class="row">
+          <button value="no">ยกเลิก</button
+          ><button value="yes" class="primary">ยืนยัน</button>
+        </div>
+      </form>
+    </dialog>
+    <div role="status" id="toast" hidden></div>
+  </body>
+</html>
