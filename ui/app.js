@@ -36,6 +36,7 @@ let queue = [],
   entries = [],
   timer;
 const selected = () => queue.filter((t) => t.selected);
+const pendingSamples = () => selected().filter(t => !t.sample);
 const seen = (t) => entries.some((row) => row.video_id === t.id);
 function notify(message) {
   clearTimeout(timer);
@@ -74,12 +75,16 @@ function volume() {
   const v = $("level").value;
   $("custom").hidden = v !== "custom";
   $("value").textContent = $("slider").value + " LUFS";
+  $("compareLevel").value = v;
+  for (const t of queue) updateRowMetrics(t);
   $("hint").textContent =
     v === "off"
       ? "คงระดับเสียงเดิมของทุกเพลงที่เลือก"
       : v === "headroom"
         ? "ลดเสียงทั้งเพลงเฉพาะเมื่อพีคเกิน −1 dBTP ก่อนเข้ารหัส"
         : "วัดแยกทุกเพลงที่เลือก จำกัดเกนตามพีค −1 dBTP จึงอาจเบากว่าเป้าหมาย";
+  updateComparison();
+  if ($("settings").hidden) collapseSettings(true);
 }
 $("slider").oninput = $("level").onchange = volume;
 $("format").onchange = () => {
@@ -109,6 +114,7 @@ function controls() {
   $("download").disabled = !n;
   $("cancel").hidden = !busy;
   $("preview").disabled = busy || !active;
+  $("analyze").disabled = busy || !pendingSamples().length;
   $("play").disabled = busy || !active?.path;
   $("empty").hidden = !!queue.length;
 }
@@ -133,7 +139,7 @@ function render() {
     title.textContent = title.title = t.title;
     title.onclick = () => invoke("open_location", { id: t.id });
     row.onclick = (e) => {
-      if (e.target !== box && e.target !== title) {
+      if (!busy && e.target !== box && e.target !== title) {
         active = t;
         render();
       }
@@ -149,11 +155,18 @@ function render() {
     ]
       .filter(Boolean)
       .join(" · ");
+    if (t.sample) {
+      t.readout = document.createElement("small");
+      t.readout.className = "readout";
+      row.querySelector(".grow").append(t.readout);
+      updateRowMetrics(t);
+    }
     t.label = row.querySelector("span");
     status(t, t.status);
     $("list").append(row);
   }
   controls();
+  updateComparison();
 }
 function status(t, message) {
   t.status = message;
@@ -176,7 +189,7 @@ function videoId(s) {
     if (id && /^[\w-]{11}$/.test(id)) return id;
   } catch {}
 }
-async function batch(items, action, options) {
+async function batch(items, action, options, audition = false) {
   if (busy) return;
   cancelled = false;
   busy = true;
@@ -191,15 +204,18 @@ async function batch(items, action, options) {
         t,
         {
           info: "อ่านข้อมูล…",
-          preview: "เตรียมตัวอย่าง…",
+          preview: "วัดเสียงทั้งเพลง…",
           download: "กำลังโหลด…",
         }[action],
       );
       try {
-        const data = await invoke("process", { id: t.id, action, options });
+        const data = action === "preview" && t.sample
+          ? t.sample
+          : await invoke("process", { id: t.id, action, options });
         if (action === "preview") {
-          status(t, previous);
-          await play(t, data.path, "ตัวอย่าง 30 วินาที");
+          t.sample = data;
+          status(t, t.path ? previous : "พร้อมฟัง A/B");
+          if (audition && !cancelled) await play(t, data.path, "ตัวอย่าง 30 วินาที", true);
         }
         if (action === "info") {
           t.title = data.title || t.id;
@@ -295,13 +311,90 @@ $("download").onclick = async () => {
     return;
   return batch(items, "download", options);
 };
-async function play(t, path, subtitle) {
+let context, fader, auditionTrack, useB = false;
+const player = $("audio");
+function metrics(sample, db) {
+  return (sample.lufs + db).toFixed(1) + " LUFS · " +
+    (sample.peak + db).toFixed(1) + " dBTP";
+}
+function gainFor(t) {
+  const key = $("level").value === "custom" ? $("slider").value : $("level").value;
+  return t.sample.gains[key];
+}
+function updateRowMetrics(t) {
+  if (!t.readout) return;
+  const db = gainFor(t);
+  t.readout.textContent = "A " + metrics(t.sample, 0) +
+    (db ? "  →  B ≈ " + metrics(t.sample, db) : "  ·  B เท่ากับ A");
+  t.readout.title = "ความดังทั้งเพลง (LUFS) และ True Peak (dBTP) ก่อนและหลังปรับโดยประมาณ";
+}
+function updateComparison() {
+  if (auditionTrack && auditionTrack !== active) {
+    player.pause();
+    player.removeAttribute("src");
+    player.load();
+    auditionTrack = null;
+    $("playing").textContent = "เครื่องเล่นเสียง";
+    $("subtitle").textContent = "เลือกเพลงในคิวเพื่อฟังตัวอย่าง";
+  }
+  const sample = active?.sample;
+  $("compare").hidden = !sample;
+  if (!sample) return;
+  const db = gainFor(active);
+  $("sampleTitle").textContent = active.title;
+  $("original").textContent = metrics(sample, 0);
+  $("adjusted").textContent = metrics(sample, db);
+  $("gain").textContent = db === 0 ? "0 dB · ระดับเสียงเท่ากัน" :
+    "เกน " + (db > 0 ? "+" : "") + db.toFixed(2) + " dB";
+  $("before").setAttribute("aria-pressed", String(!useB));
+  $("after").setAttribute("aria-pressed", String(useB));
+  if (auditionTrack === active) {
+    // Apply the same monitor trim to both sides. Only the preset gain differs.
+    const trim = Math.max(0, sample.peak + 1);
+    const amplitude = 10 ** (((useB ? db : 0) - trim) / 20);
+    fader.gain.setTargetAtTime(amplitude, context.currentTime, 0.008);
+    $("subtitle").textContent = useB ? "B · " + $("level").selectedOptions[0].textContent : "A · เสียงต้นฉบับ";
+  }
+}
+function prepareAudio() {
+  if (!context) {
+    context = new AudioContext();
+    fader = context.createGain();
+    context.createMediaElementSource(player).connect(fader).connect(context.destination);
+  }
+  return context.resume();
+}
+async function play(t, path, subtitle, preview = false) {
+  await prepareAudio();
+  player.pause();
+  auditionTrack = preview ? t : null;
+  fader.gain.cancelScheduledValues(context.currentTime);
+  fader.gain.setValueAtTime(preview ? 0 : 1, context.currentTime);
   $("playing").textContent = t.title;
   $("subtitle").textContent = subtitle;
-  $("audio").src = convertFileSrc(path);
-  await $("audio").play();
+  player.src = convertFileSrc(path);
+  updateComparison();
+  await player.play();
 }
-$("preview").onclick = () => batch([active], "preview");
+$("compareLevel").replaceChildren(...Array.from($("level").options, o => o.cloneNode(true)));
+$("compareLevel").onchange = () => {
+  $("level").value = $("compareLevel").value;
+  if ($("level").value === "custom") collapseSettings(false);
+  volume();
+};
+$("analyze").onclick = () => batch(pendingSamples(), "preview");
+$("preview").onclick = async () => {
+  await prepareAudio();
+  return batch([active], "preview", undefined, true);
+};
+for (const id of ["before", "after"]) {
+  $(id).onclick = async () => {
+    useB = id === "after";
+    if (auditionTrack !== active) return play(active, active.sample.path, "", true);
+    updateComparison();
+    if (player.ended) await player.play();
+  };
+}
 $("play").onclick = () => play(active, active.path, "ไฟล์ที่ดาวน์โหลดแล้ว");
 $("open").onclick = () => invoke("open_location");
 async function config() {

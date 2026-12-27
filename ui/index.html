@@ -44,6 +44,7 @@
             <h2>คิวดาวน์โหลด</h2>
             <b id="count">0</b>
             <div class="grow"></div>
+            <button id="analyze" class="lock" title="อ่านสตรีมทั้งเพลงเพื่อวัดความดังและเตรียมคลิป A/B">วัดเสียงที่เลือก</button>
             <button id="remove" data-icon="trash" class="plain lock">
               ลบที่เลือก
             </button>
@@ -151,15 +152,27 @@
         </div>
       </aside>
     </main>
+    <div id="compare" class="row" hidden>
+      <div class="grow">
+        <strong class="truncate" id="sampleTitle"></strong>
+        <small id="sampleHint">LUFS และ True Peak ทั้งเพลง</small>
+      </div>
+      <button id="before" aria-pressed="true"><b>A</b><span>ต้นฉบับ<small id="original"></small></span></button>
+      <button id="after" aria-pressed="false"><b>B</b><span>หลังปรับโดยประมาณ<small id="adjusted"></small></span></button>
+      <div class="preset">
+        <select id="compareLevel" class="lock" aria-label="พรีเซ็ตสำหรับเปรียบเทียบ"></select>
+        <small id="gain"></small>
+      </div>
+    </div>
     <footer class="row">
       <div class="cover" data-icon="note"></div>
       <div class="grow truncate">
         <strong id="playing">เครื่องเล่นเสียง</strong
         ><small id="subtitle">เลือกเพลงในคิวเพื่อฟังตัวอย่าง</small>
       </div>
-      <button id="preview" class="lock" data-icon="play">ตัวอย่าง 30 วิ</button>
+      <button id="preview" class="lock" data-icon="play">ฟัง A/B 30 วิ</button>
       <button id="play" class="lock">เล่นไฟล์</button>
-      <audio id="audio" controls></audio>
+      <audio id="audio" crossorigin="anonymous" controls></audio>
     </footer>
     <dialog id="log">
       <div class="row">

@@ -350,3 +350,40 @@ dialog::backdrop {
     width: 46px;
   }
 }
+#compare {
+  padding: 11px 26px;
+  border-top: 1px solid var(--line);
+  background: #101820;
+  font-variant-numeric: tabular-nums;
+}
+#compare button { text-align:left; padding:8px 13px; }
+#compare button[aria-pressed=true] {
+  border-color: var(--mint);
+  background: #15342f;
+  color: var(--mint);
+}
+#compare button[aria-pressed=true] small { color: #e0fff7; }
+#compare b {font-size: 20px;}
+#compare .preset {width: 245px;}
+#compareLevel {padding:6px 8px;}
+#gain {padding-top:3px; color:var(--mint)}
+#analyze {padding:5px 10px; font-size:13px}
+.track small {font-variant-numeric:tabular-nums}
+.track .readout {color:#bbdcd7; font-size:12px; text-wrap:balance;}
+#toast {bottom: 155px}
+body:has(#compare:not([hidden])) aside {gap:8px;padding:14px}
+body:has(#compare:not([hidden])) aside :is(button,select) {padding-block:6px}
+@media(max-width:980px) {
+  #compare {padding: 9px 16px;}
+  #compare .grow {display:none}
+  #compare .preset {flex:1}
+  #compare button {padding:8px}
+  #remove {font-size:12px}
+  .track small {font-size:12px}
+}
+@media(max-height:750px) {
+  .entry h2 {display:none}
+  .entry .row {margin-top:0}
+  #empty svg {height:44px}
+  #empty h3 {margin-top:0}
+}

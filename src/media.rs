@@ -143,35 +143,81 @@ pub fn info(id: &str) -> Result<Value> {
     let v: Value = serde_json::from_str(&data).map_err(|e| e.to_string())?;
     Ok(json!({"title":v["title"],"duration":v["duration"]}))
 }
-pub fn preview(id: &str, path: &Path) -> Result<()> {
+pub fn preview(id: &str, path: &Path) -> Result<Value> {
     let stream = run(
-        ytdlp(id)?.args(["-f", "bestaudio[protocol=https]/best[protocol=https]", "-g"]),
+        ytdlp(id)?.args([
+            "--match-filter",
+            "!is_live",
+            "-f",
+            "bestaudio[protocol=https]/best[protocol=https]",
+            "-g",
+        ]),
         None,
     )?;
-    if !stream.starts_with("https://") {
-        return Err("ไม่มีสตรีมตัวอย่าง".into());
+    if !stream.starts_with("https://") || stream.lines().count() != 1 {
+        return Err("ไม่มีสตรีมตัวอย่างสำหรับวิดีโอนี้".into());
     }
-    run(
+    analyze_preview(Path::new(stream.trim()), path)
+}
+
+// Decode once. Output 1 scans the whole stream, output 2 stores only the audition clip.
+fn analyze_preview(input: &Path, path: &Path) -> Result<Value> {
+    let log = run(
         program("ffmpeg")
             .args([
-                "-v",
-                "error",
+                "-nostats",
+                "-hide_banner",
                 "-y",
+                "-rw_timeout",
+                "20000000",
                 "-i",
-                stream.trim(),
+            ])
+            .arg(input)
+            .args([
+                "-map",
+                "0:a:0",
+                "-af",
+                "loudnorm=print_format=json",
+                "-f",
+                "null",
+                "-",
+                "-map",
+                "0:a:0",
                 "-t",
                 "30",
-                "-vn",
-                "-b:a",
-                "192k",
+                "-c:a",
+                "pcm_f32le",
+                "-f",
+                "wav",
             ])
             .arg(path),
         None,
     )?;
-    Ok(())
+    let (i, tp) = parse_measurement(&log)?;
+    if !i.is_finite() || !tp.is_finite() {
+        return Err("วัดระดับเสียงไม่ได้ อาจเป็นช่วงเงียบ".into());
+    }
+    let mut gains = json!({});
+    for level in [
+        Level::Off,
+        Level::Headroom,
+        Level::Youtube,
+        Level::YoutubeBoost,
+        Level::Apple,
+        Level::Normal,
+        Level::Quiet,
+        Level::Loud,
+        Level::Broadcast,
+    ] {
+        let name = serde_json::to_value(&level).unwrap();
+        gains[name.as_str().unwrap()] = json!(level.gain(i, tp)?);
+    }
+    for goal in -30..=-8 {
+        gains[goal.to_string()] = json!(Level::Custom(goal).gain(i, tp)?);
+    }
+    Ok(json!({"lufs":i,"peak":tp,"gains":gains}))
 }
-
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, serde::Serialize, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
     Off,
@@ -240,6 +286,9 @@ fn measure(path: &Path) -> Result<(f64, f64)> {
             ]),
         None,
     )?;
+    parse_measurement(&s)
+}
+fn parse_measurement(s: &str) -> Result<(f64, f64)> {
     let data = s
         .rfind('{')
         .zip(s.rfind('}'))
@@ -548,6 +597,59 @@ fn collect(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_uses_whole_track_for_every_preset() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("input.wav");
+        let clip = dir.path().join("preview.wav");
+        run(
+            program("ffmpeg")
+                .args([
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=duration=35:sample_rate=48000",
+                    "-af",
+                    "volume=enable='lt(t,30)':volume=0.1",
+                ])
+                .arg(&input),
+            None,
+        )
+        .unwrap();
+        let metrics = analyze_preview(&input, &clip).unwrap();
+        let (i, tp) = measure(&input).unwrap();
+        assert_eq!(metrics["lufs"], i);
+        assert_eq!(metrics["peak"], tp);
+        assert!(measure(&clip).unwrap().0 < i - 10.);
+        assert_eq!(metrics["gains"]["off"], 0.);
+        assert_eq!(
+            metrics["gains"]["youtubeboost"],
+            Level::YoutubeBoost.gain(i, tp).unwrap()
+        );
+        for goal in -30..=-8 {
+            assert_eq!(
+                metrics["gains"][goal.to_string()],
+                Level::Custom(goal).gain(i, tp).unwrap()
+            );
+        }
+        let duration = run(
+            program("ffprobe")
+                .args([
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "format=duration",
+                    "-of",
+                    "csv=p=0",
+                ])
+                .arg(clip),
+            None,
+        )
+        .unwrap();
+        assert_eq!(duration.trim().parse::<f64>().unwrap(), 30.);
+    }
     #[test]
     fn detect_overflow_and_apply_headroom() {
         let tmp = tempfile::tempdir().unwrap();

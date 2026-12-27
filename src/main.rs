@@ -127,16 +127,19 @@ async fn process(
         match action.as_str() {
             "info" => media::info(&id),
             "preview" => {
-                let file = state.tmp.path().join(format!("{id}.mp3"));
-                if !file.exists() {
-                    let tmp = file.with_file_name("sample.mp3");
-                    media::preview(&id, &tmp)?;
-                    fs::rename(tmp, &file).map_err(|e| e.to_string())?;
-                }
+                let tmp = tempfile::Builder::new()
+                    .suffix(".wav")
+                    .tempfile_in(state.tmp.path())
+                    .map_err(|e| e.to_string())?
+                    .into_temp_path();
+                let mut sample = media::preview(&id, &tmp)?;
+                let file = state.tmp.path().join(format!("{id}.wav"));
+                tmp.persist(&file).map_err(|e| e.to_string())?;
                 app.asset_protocol_scope()
                     .allow_file(&file)
                     .map_err(|e| e.to_string())?;
-                Ok(json!({"path":file}))
+                sample["path"] = json!(file);
+                Ok(sample)
             }
             "download" => {
                 let paths = state.paths.lock().unwrap().clone();
